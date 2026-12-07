@@ -1,0 +1,48 @@
+name: Sync IPTV M3U
+
+on:
+  # 1. 定时触发：每天 UTC 时间 02:00 和 14:00（即北京时间每天 10:00 和 22:00）自动同步
+  schedule:
+    - cron: '0 2,14 * * *'
+  # 2. 支持在 GitHub 网页端手动点击运行
+  workflow_dispatch:
+
+# 赋予工作流写入仓库的权限
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出当前仓库
+        uses: actions/checkout@v4
+
+      - name: 下载最新 index.m3u 直播源
+        run: |
+          # -f 遇到HTTP错误直接失败，避免把404页面覆盖进去
+          # -L 跟随重定向
+          # -sS 静默输出但保留错误信息
+          curl -fLsS "https://iptv-org.github.io/iptv/index.m3u" -o index.m3u.tmp
+          
+          # 简单校验文件非空且包含 M3U 文件头，防止源站抽风导致空文件覆盖
+          if [ -s index.m3u.tmp ] && grep -q "#EXTM3U" index.m3u.tmp; then
+            mv index.m3u.tmp index.m3u
+          else
+            echo "下载的文件无效或为空，放弃本次更新"
+            rm -f index.m3u.tmp
+            exit 1
+          fi
+
+      - name: 提交并推送变更到仓库
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add index.m3u
+          # 只有当文件内容确实发生变化时才执行 commit 和 push
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: 同步更新直播源 ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git push
+          else
+            echo "直播源内容无变化，跳过提交"
+          fi
